@@ -11,7 +11,7 @@ case "${1:-}" in
     need libegl1 libgl1-mesa-dri libgles2 ffmpeg fonts-noto-cjk
     # Kept outside the repo so the game itself does not depend on a browser.
     mkdir -p "$HOME/.playtest"; cd "$HOME/.playtest"
-    [ -d node_modules/playwright ] || { npm init -y >/dev/null; npm install --silent playwright; }
+    [ -d node_modules/playwright ] || { echo '{"name":"playtest","private":true}' > package.json; npm install --silent playwright; }
     npx playwright install --with-deps chromium ;;
   blender) need blender python3-numpy; blender --version | head -1 ;;
   *) echo "usage: $0 play|blender" >&2; exit 2 ;;

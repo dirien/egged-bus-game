@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>EGGED DRIFT エゲッド・ドリフト</title>
+<link rel="stylesheet" href="/src/style.css" />
+<body>
+  <canvas id="view"></canvas>
+  <div id="hud" hidden>
+    <div id="score"><b>0</b><small>נקודות · スコア</small></div>
+    <div id="clock">90</div>
+    <div id="goal"></div>
+    <canvas id="map" width="230" height="180"></canvas>
+    <div id="facecam"></div>
+    <div id="turbo"><i></i><span>כוח אגד · TURBO</span></div>
+    <div id="speed"><b>0</b> km/h</div>
+    <div id="combo"></div>
+  </div>
+  <div id="sfx"></div>
+  <div id="cutin"><canvas width="1400" height="420"></canvas></div>
+  <div id="subs"><p lang="he" dir="rtl"></p><p lang="ja"></p></div>
+  <div id="title">
+    <h1><span lang="he">אגד דריפט</span><em lang="ja">エゲッド・ドリフト</em></h1>
+    <button id="start" disabled>LOADING…</button>
+    <p class="keys"><kbd>W A S D</kbd> drive <kbd>SPACE</kbd> drift <kbd>SHIFT</kbd> turbo <kbd>H</kbd> horn <kbd>C</kbd> camera <kbd>M</kbd> manga mode <kbd>R</kbd> reset <small>Map © OpenStreetMap contributors</small></p>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

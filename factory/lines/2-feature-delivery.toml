@@ -1,0 +1,180 @@
+[line]
+name = "feature-delivery"
+description = "Plan, build, playtest and open a pull request with a preview for an issue labeled build-it."
+
+[limits]
+max_iterations = 10
+timeout = "2h"
+budget_usd = 25
+
+[[triggers]]
+id = "build-it"
+type = "integration_trigger"
+provider = "github"
+name = "issues.labeled"
+filters = [
+  { op = "eq", left = { type = "trigger", path = "$.label.name" }, right = { type = "literal", value = "build-it" } },
+  { op = "eq", left = { type = "trigger", path = "$.issue.state" }, right = { type = "literal", value = "open" } },
+]
+selector = { provider = "github", kind = "repository", scope = "selected", repositories = ["dirien/egged-bus-game"] }
+[triggers.outputs]
+issue_number = { type = "trigger_path", path = "trigger.raw.issue.number" }
+
+[[stages]]
+id = "plan"
+agent = "planner"
+sandbox_name = "delivery-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Verify and plan issue #{{issue_number}} in dirien/egged-bus-game.
+Check it against the current code: is it already there, does it conflict with open pull requests, are its dependencies merged, does it make the game more fun? Score complexity 1 to 5 and risk.
+Post the plan as one comment on the issue: verdict, complexity and risk with reasons, files to change, steps, tests to add, what the playtester must see, and what stays out.
+Return verdict=go with the full plan text. Return verdict=stop when complexity is 5, a dependency is missing, or a product decision is needed, and say in the summary what a person must decide.
+"""
+params.issue_number = { type = "integer", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.verdict = { type = "string", required = true, enum = ["go", "stop"] }
+outputs.plan = { type = "string", required = true }
+outputs.complexity = { type = "integer", required = true }
+outputs.risk = { type = "string", required = true, enum = ["low", "medium", "high"] }
+
+[[stages]]
+id = "build"
+agent = "builder"
+sandbox_name = "delivery-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Implement issue #{{issue_number}} from this plan:
+{{plan}}
+
+Playtester feedback to fix first (empty on the first pass):
+{{feedback}}
+
+Work on branch agent/issue-{{issue_number}}, created from the latest origin/main, or continue on it if it exists. Add or update tests, run npm test and npm run build, and commit. The playtester shares this workspace, so do not push.
+Return result=ready with the branch name, or result=blocked with the reason in the summary.
+"""
+params.issue_number = { type = "integer", required = true }
+params.plan = { type = "string", required = true }
+params.feedback = { type = "string", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.result = { type = "string", required = true, enum = ["ready", "blocked"] }
+outputs.branch = { type = "string", required = true }
+
+[[stages]]
+id = "playtest"
+agent = "playtester"
+sandbox_name = "delivery-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Playtest branch {{branch}} for issue #{{issue_number}}. It is in this workspace. The plan was:
+{{plan}}
+
+Run the tests and the build. Then play: title screen, start, normal driving, a pickup and delivery, turbo, and the new feature including one way to break it. Check for page errors, a readable screen, and that it feels like an over-the-top anime.
+Return verdict=pass, or verdict=fix with numbered, reproducible problems in feedback, most important first. Small taste points are not a reason to send it back. Return verdict=blocked only when testing itself is impossible.
+"""
+params.issue_number = { type = "integer", required = true }
+params.branch = { type = "string", required = true }
+params.plan = { type = "string", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.verdict = { type = "string", required = true, enum = ["pass", "fix", "blocked"] }
+outputs.feedback = { type = "string", required = true }
+
+[[stages]]
+id = "pull-request"
+agent = "pr-keeper"
+sandbox_name = "delivery-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Open the pull request for issue #{{issue_number}} from branch {{branch}} in this workspace. The playtest result was:
+{{playtest}}
+
+Push the branch and open one pull request against main, or update the existing one. The description says what changes for the player, how it was tested, and "Closes #{{issue_number}}".
+Then deploy the preview: npm ci if needed, npm run build, start `npm run preview -- --host 0.0.0.0 --port 5173` so it keeps running after you finish, check http://localhost:5173 really serves the game, and publish it with `islo surface web 5173 --label "Game preview"`. Put the preview URL in a pull request comment.
+Wait for the CI check and fix it if it fails. Do not merge. Return the pull request URL and the preview URL. If the preview could not be published, return an empty preview_url and say why.
+"""
+params.issue_number = { type = "integer", required = true }
+params.branch = { type = "string", required = true }
+params.playtest = { type = "string", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.pull_request = { type = "string", required = true }
+outputs.preview_url = { type = "string", required = true }
+
+[[transitions]]
+id = "start"
+type = "conditional"
+from = "trigger"
+to = "plan"
+when = { op = "always" }
+params = { issue_number = { type = "input", name = "issue_number" } }
+
+[[transitions]]
+id = "plan-approved"
+type = "conditional"
+from = "plan"
+to = "build"
+when = { op = "eq", left = { type = "stage", path = "$.outputs.verdict" }, right = { type = "literal", value = "go" } }
+params = { issue_number = { type = "input", name = "issue_number" }, plan = { type = "output", stage = "plan", name = "plan" }, feedback = { type = "literal", value = "" } }
+
+[[transitions]]
+id = "plan-stopped"
+type = "conditional"
+from = "plan"
+to = "wait"
+when = { op = "eq", left = { type = "stage", path = "$.outputs.verdict" }, right = { type = "literal", value = "stop" } }
+
+[[transitions]]
+id = "built"
+type = "conditional"
+from = "build"
+to = "playtest"
+when = { op = "eq", left = { type = "stage", path = "$.outputs.result" }, right = { type = "literal", value = "ready" } }
+params = { issue_number = { type = "input", name = "issue_number" }, branch = { type = "output", stage = "build", name = "branch" }, plan = { type = "output", stage = "plan", name = "plan" } }
+
+[[transitions]]
+id = "build-blocked"
+type = "conditional"
+from = "build"
+to = "wait"
+when = { op = "eq", left = { type = "stage", path = "$.outputs.result" }, right = { type = "literal", value = "blocked" } }
+
+[[transitions]]
+id = "playtest-passed"
+type = "conditional"
+from = "playtest"
+to = "pull-request"
+when = { op = "eq", left = { type = "stage", path = "$.outputs.verdict" }, right = { type = "literal", value = "pass" } }
+params = { issue_number = { type = "input", name = "issue_number" }, branch = { type = "output", stage = "build", name = "branch" }, playtest = { type = "output", stage = "playtest", name = "summary" } }
+
+[[transitions]]
+id = "send-back"
+type = "conditional"
+from = "playtest"
+to = "build"
+max_iterations = 2
+when = { op = "all", conditions = [ { op = "eq", left = { type = "stage", path = "$.outputs.verdict" }, right = { type = "literal", value = "fix" } }, { op = "falsy", operand = { type = "transition", id = "send-back", path = "$.iterations.exhausted" } } ] }
+params = { issue_number = { type = "input", name = "issue_number" }, plan = { type = "output", stage = "plan", name = "plan" }, feedback = { type = "output", stage = "playtest", name = "feedback" } }
+
+[[transitions]]
+id = "playtest-stuck"
+type = "conditional"
+from = "playtest"
+to = "wait"
+when = { op = "any", conditions = [ { op = "eq", left = { type = "stage", path = "$.outputs.verdict" }, right = { type = "literal", value = "blocked" } }, { op = "all", conditions = [ { op = "eq", left = { type = "stage", path = "$.outputs.verdict" }, right = { type = "literal", value = "fix" } }, { op = "truthy", operand = { type = "transition", id = "send-back", path = "$.iterations.exhausted" } } ] } ] }
+
+[[transitions]]
+id = "pr-open"
+type = "conditional"
+from = "pull-request"
+to = "done"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+
+[[transitions]]
+id = "ask-a-person"
+type = "agentic"
+from = "wait"
+instructions = { type = "literal", value = "Explain in two sentences what stopped the feature and what decision is needed. Wait for a person. Never call the feature finished without a pull request." }
+options = [
+  { name = "replan", label = "Plan again after the person clarified the issue", to = "plan", params = { issue_number = { type = "input", name = "issue_number" } } },
+  { name = "rebuild", label = "Build again with the latest feedback", to = "build", params = { issue_number = { type = "input", name = "issue_number" }, plan = { type = "output", stage = "plan", name = "plan", default = "" }, feedback = { type = "output", stage = "playtest", name = "feedback", default = "" } } },
+  { name = "stop-here", label = "Stop working on this issue", to = "done" },
+]

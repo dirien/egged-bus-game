@@ -1,0 +1,104 @@
+[line]
+name = "marketing"
+description = "After a feature is merged: update the docs, make a vertical short, and draft the LinkedIn and X posts."
+
+[limits]
+max_iterations = 5
+timeout = "90m"
+budget_usd = 15
+
+[[triggers]]
+id = "merged"
+type = "integration_trigger"
+provider = "github"
+name = "pull_request.closed"
+filters = [
+  { op = "eq", left = { type = "trigger", path = "$.pull_request.merged" }, right = { type = "literal", value = true } },
+  { op = "contains", left = { type = "trigger", path = "$.pull_request.head.ref" }, right = { type = "literal", value = "agent/issue-" } },
+]
+selector = { provider = "github", kind = "repository", scope = "selected", repositories = ["dirien/egged-bus-game"] }
+[triggers.outputs]
+pr_number = { type = "trigger_path", path = "trigger.raw.pull_request.number" }
+
+[[stages]]
+id = "docs"
+agent = "docs-writer"
+sandbox_name = "marketing-docs-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Pull request #{{pr_number}} was merged. Read its diff and its issue. On branch marketing/pr-{{pr_number}} from the latest main, update README.md where it is now wrong or incomplete and add a short entry to CHANGELOG.md (create it if missing). Open one small pull request; never merge it.
+Also check that the linked issue is closed; if it is still open although the work is merged, close it with a comment. Then find the next open issue labeled `backlog` whose dependencies are all merged and mention it in the summary, without labeling it.
+Return the docs pull request URL and a two-sentence player-facing description of the feature.
+"""
+params.pr_number = { type = "integer", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.docs_pr = { type = "string", required = true }
+outputs.feature = { type = "string", required = true }
+
+[[stages]]
+id = "short"
+agent = "shorts-creator"
+sandbox_name = "marketing-short-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Make a vertical short for the feature merged in pull request #{{pr_number}}: {{feature}}
+Record the real feature from the latest main. Hook in the first second, one joke, one big moment, end card with the title. MP4, H.264, 1080x1920, 12 to 20 seconds, with sound, under 40 MB.
+Store the video with `islo knowledge` (read its --help for media items) and open it with `islo surface knowledge`. Also return a YouTube title under 70 characters, a description and three tags. Do not upload to YouTube.
+Return result=ready, or result=failed with the reason in the summary.
+"""
+params.pr_number = { type = "integer", required = true }
+params.feature = { type = "string", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.result = { type = "string", required = true, enum = ["ready", "failed"] }
+outputs.video = { type = "string", required = true }
+outputs.youtube_text = { type = "string", required = true }
+
+[[stages]]
+id = "social"
+agent = "social-writer"
+sandbox_name = "marketing-social-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Write launch posts for the feature merged in pull request #{{pr_number}}: {{feature}}
+Video item: {{video}}. YouTube text: {{youtube_text}}
+Write one LinkedIn post (hook line, what is new, how the agent factory built it, honest and under 1200 characters) and two X posts under 270 characters each. For each X post add a ready link https://x.com/intent/post?text= with the URL-encoded text.
+Publish everything as ONE Knowledge document with `islo knowledge`, embedding the video when there is one and including the YouTube text, and open it with `islo surface knowledge`. Post nothing publicly. Return the item's slug.
+"""
+params.pr_number = { type = "integer", required = true }
+params.feature = { type = "string", required = true }
+params.video = { type = "string", required = true }
+params.youtube_text = { type = "string", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.campaign = { type = "string", required = true }
+
+[[transitions]]
+id = "start"
+type = "conditional"
+from = "trigger"
+to = "docs"
+when = { op = "always" }
+params = { pr_number = { type = "input", name = "pr_number" } }
+
+[[transitions]]
+id = "docs-done"
+type = "conditional"
+from = "docs"
+to = "short"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+params = { pr_number = { type = "input", name = "pr_number" }, feature = { type = "output", stage = "docs", name = "feature" } }
+
+[[transitions]]
+id = "short-done"
+type = "conditional"
+from = "short"
+to = "social"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+params = { pr_number = { type = "input", name = "pr_number" }, feature = { type = "output", stage = "docs", name = "feature" }, video = { type = "output", stage = "short", name = "video" }, youtube_text = { type = "output", stage = "short", name = "youtube_text" } }
+
+[[transitions]]
+id = "campaign-ready"
+type = "conditional"
+from = "social"
+to = "done"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+

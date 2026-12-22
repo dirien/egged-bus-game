@@ -1,0 +1,68 @@
+[line]
+name = "idea-shaping"
+description = "Rubber-duck a raw idea in a GitHub issue until it is ready, then split it into buildable issues."
+
+[limits]
+max_iterations = 3
+timeout = "30m"
+budget_usd = 4
+
+[[triggers]]
+id = "idea-labeled"
+type = "integration_trigger"
+provider = "github"
+name = "issues.labeled"
+filters = [
+  { op = "eq", left = { type = "trigger", path = "$.label.name" }, right = { type = "literal", value = "rubber-duck" } },
+]
+selector = { provider = "github", kind = "repository", scope = "selected", repositories = ["dirien/egged-bus-game"] }
+[triggers.outputs]
+issue_number = { type = "trigger_path", path = "trigger.raw.issue.number" }
+
+[[triggers]]
+id = "person-replied"
+type = "integration_trigger"
+provider = "github"
+name = "issue_comment.created"
+filters = [
+  { op = "contains", left = { type = "trigger", path = "$.issue.labels[*].name" }, right = { type = "literal", value = "rubber-duck" } },
+  { op = "eq", left = { type = "trigger", path = "$.issue.state" }, right = { type = "literal", value = "open" } },
+  { op = "not_contains", left = { type = "trigger", path = "$.comment.body" }, right = { type = "literal", value = "<!-- egged-factory -->" } },
+  { op = "not_contains", left = { type = "trigger", path = "$.comment.user.login" }, right = { type = "literal", value = "islo" } },
+]
+selector = { provider = "github", kind = "repository", scope = "selected", repositories = ["dirien/egged-bus-game"] }
+[triggers.outputs]
+issue_number = { type = "trigger_path", path = "trigger.raw.issue.number" }
+
+[[stages]]
+id = "duck"
+agent = "rubber-duck"
+sandbox_name = "idea-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Shape the idea in issue #{{issue_number}} of dirien/egged-bus-game.
+Read the issue and the whole comment thread, and look at the code so your questions fit the real game.
+Not ready yet: post ONE comment with at most three questions and a suggested answer for each, and return result=questions. After two rounds of questions, or when the person says go, choose sensible defaults and finish.
+Ready when the player experience, the smallest version and the acceptance checks are clear. Then create the GitHub issues: one per independently shippable step, one is best, five at most. First search open issues so a retry never creates duplicates. Each issue has: Player experience, Smallest version, Acceptance checks, Sound and art, Out of scope, Depends on, and a link back to #{{issue_number}}.
+Label every new issue `backlog`. Then add the label `build-it` ONLY to the first issue that has no dependencies, in a separate step after creating it. Comment on #{{issue_number}} with the list, then close it. Return result=issues_created and the URLs.
+"""
+params.issue_number = { type = "integer", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.result = { type = "string", required = true, enum = ["questions", "issues_created"] }
+outputs.issues = { type = "string", required = false }
+
+[[transitions]]
+id = "start"
+type = "conditional"
+from = "trigger"
+to = "duck"
+when = { op = "always" }
+params = { issue_number = { type = "input", name = "issue_number" } }
+
+[[transitions]]
+id = "finish"
+type = "conditional"
+from = "duck"
+to = "done"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+

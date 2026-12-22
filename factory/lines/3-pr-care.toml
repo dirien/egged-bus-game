@@ -1,0 +1,70 @@
+[line]
+name = "pr-care"
+description = "Answer and fix review comments from people and bots, then refresh the preview."
+
+[limits]
+max_iterations = 3
+timeout = "45m"
+budget_usd = 8
+
+[[triggers]]
+id = "pr-comment"
+type = "integration_trigger"
+provider = "github"
+name = "issue_comment.created"
+filters = [
+  { op = "exists", operand = { type = "trigger", path = "$.issue.pull_request" } },
+  { op = "eq", left = { type = "trigger", path = "$.issue.state" }, right = { type = "literal", value = "open" } },
+  { op = "not_contains", left = { type = "trigger", path = "$.comment.body" }, right = { type = "literal", value = "<!-- egged-factory -->" } },
+  { op = "not_contains", left = { type = "trigger", path = "$.comment.user.login" }, right = { type = "literal", value = "islo" } },
+]
+selector = { provider = "github", kind = "repository", scope = "selected", repositories = ["dirien/egged-bus-game"] }
+[triggers.outputs]
+pr_number = { type = "trigger_path", path = "trigger.raw.issue.number" }
+
+[[triggers]]
+id = "review-comment"
+type = "integration_trigger"
+provider = "github"
+name = "pull_request_review_comment.created"
+filters = [
+  { op = "eq", left = { type = "trigger", path = "$.pull_request.state" }, right = { type = "literal", value = "open" } },
+  { op = "not_contains", left = { type = "trigger", path = "$.comment.body" }, right = { type = "literal", value = "<!-- egged-factory -->" } },
+  { op = "not_contains", left = { type = "trigger", path = "$.comment.user.login" }, right = { type = "literal", value = "islo" } },
+]
+selector = { provider = "github", kind = "repository", scope = "selected", repositories = ["dirien/egged-bus-game"] }
+[triggers.outputs]
+pr_number = { type = "trigger_path", path = "trigger.raw.pull_request.number" }
+
+[[stages]]
+id = "care"
+agent = "pr-keeper"
+sandbox_name = "pr-care-{{line_run_id}}"
+max_attempts = 2
+prompt = """
+Look after pull request #{{pr_number}} in dirien/egged-bus-game.
+Read every unanswered comment, review thread and failing check. If another run already handled them all, change nothing and return result=nothing_to_do.
+Otherwise check out the pull request branch, make the requested fixes, run npm test and npm run build, push, and reply in each thread with what you did. Merge conflicts with main are yours to solve too.
+Then refresh the preview: build, start `npm run preview -- --host 0.0.0.0 --port 5173` so it keeps running, check it serves the game, publish with `islo surface web 5173 --label "Game preview"`, and comment the new URL on the pull request. Do not merge.
+Return result=blocked when a person must decide, and ask the question in the pull request.
+"""
+params.pr_number = { type = "integer", required = true }
+outputs.summary = { type = "string", required = true }
+outputs.result = { type = "string", required = true, enum = ["fixed", "nothing_to_do", "blocked"] }
+outputs.preview_url = { type = "string", required = true }
+
+[[transitions]]
+id = "start"
+type = "conditional"
+from = "trigger"
+to = "care"
+when = { op = "always" }
+params = { pr_number = { type = "input", name = "pr_number" } }
+
+[[transitions]]
+id = "finish"
+type = "conditional"
+from = "care"
+to = "done"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+

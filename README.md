@@ -32,3 +32,16 @@ Stop inside the green ring to pick up passengers, then take them to their stop f
 ## Credits
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the ODbL. Audio generated with ElevenLabs. Unofficial fan project, not affiliated with Egged.
+
+## The factory
+
+Four [Islo](https://islo.dev) lines build this game. Their definitions are in `factory/`.
+
+| Line | Starts when | What happens |
+| --- | --- | --- |
+| Idea shaping | An issue gets the label `rubber-duck` | The Rubber Duck asks questions in the issue, then writes the feature issues |
+| Feature delivery | An issue gets the label `build-it` | Planner → Builder ⇄ Playtester → pull request with a playable preview |
+| PR care | Someone comments on a pull request | The PR Keeper fixes, replies and refreshes the preview |
+| Marketing | A feature pull request is merged | Docs, a vertical short, and draft posts for LinkedIn and X |
+
+People keep two jobs: merging, and publishing the posts.

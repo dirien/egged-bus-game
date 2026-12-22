@@ -77,6 +77,7 @@ let flying = new Map();
 const TITLE_POSE = { x: -318, z: 62, yaw: Math.PI * 0.8 }; // on the promenade, facing the camera with the sky behind
 function reset() { game = createGame(7); game.props.forEach((p, i) => setProp(i, p, p.x, 0, p.z, 0, 0)); flying.clear(); focus.set(game.bus.x, 0, game.bus.z); }
 function start() { if (state !== "title" && state !== "over") return; reset(); state = "play"; $("#title").classList.add("off"); $("#hud").hidden = false; audio.start(); say(...SUBS.start, 2600); bam("ドドドド", { size: 130, color: "#17d37a", x: 8, y: 20, t: 1.3 }); cutin("angry", "#17d37a"); mood("angry", 1.5); titleT = 1; }
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, (e) => { if (state === "title" && e.code !== "Enter" && e.target !== $("#start")) audio.menu(); });
 const down = new Set(); addEventListener("keydown", (e) => { if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault(); if (e.repeat) return; down.add(e.code); if (e.code === "Enter") start(); if (e.code === "KeyM") manga = !manga; if (e.code === "KeyC") chase = !chase; if (e.code === "KeyR" && state === "play") reset(); if (e.code === "KeyH" && state === "play") { audio.sfx("horn", 0.8); bam("プップー", { color: "#ffd21f", size: 80 }); mood("joy", 0.8); } });
 addEventListener("keyup", (e) => down.delete(e.code)); addEventListener("blur", () => down.clear()); $("#start").onclick = start; const on = (...k) => k.some((c) => down.has(c)) ? 1 : 0;
 const readInput = () => ({ throttle: on("KeyW", "ArrowUp") - on("KeyS", "ArrowDown"), steer: on("KeyA", "ArrowLeft") - on("KeyD", "ArrowRight"), drift: !!on("Space"), turbo: !!on("ShiftLeft", "ShiftRight") });
@@ -95,7 +96,7 @@ function onEvents() {
     if (e.type === "blast") { shake = Math.max(shake, e.hit ? 1.2 : 0.55); audio.sfx("turbo", 0.35, 0.7); for (let i = 0; i < 18; i++) puff(e.x, 1, e.z, (Math.random() - 0.5) * 24, 8 + Math.random() * 18, (Math.random() - 0.5) * 24, 1.1, 0.9, i % 2 ? "#ff7a1f" : "#ffe45c", 20); if (e.hit) { flash = 1; mood("scared", 1.4); sunFeels("laugh", 2.4); audio.voice("v_crash", 4); say(...SUBS.hit, 1500); bam("ギャアア!", { size: 160, color: "#ff3b30" }); } }
     if (e.type === "dodge") { bam("ヒョイッ +" + e.points, { size: 76, color: "#5fd0ff" }); if (Math.random() < 0.5) say(...SUBS.dodge, 1100); }
     if (e.type === "splash") { bam("ザブーン!!", { size: 160, color: "#5fd0ff" }); mood("scared", 1.6); say(...SUBS.splash, 1500); sunFeels("laugh", 2); audio.sfx("crash", 0.6, 0.6); for (let i = 0; i < 26; i++) puff(e.x, 0, e.z, (Math.random() - 0.5) * 16, 10 + Math.random() * 14, (Math.random() - 0.5) * 16, 1.2, 1.1, "#c8f3ff", 24); focus.set(b.x, 0, b.z); }
-    if (e.type === "over") { state = "over"; sunFeels("laugh", 99); say(...SUBS.over, 4000); const b2 = $("#start"); $("#title").classList.remove("off"); $("#title h1 em").textContent = `${Math.round(game.score).toLocaleString()} 点 · ${game.delivered} deliveries`; b2.textContent = "もう一回！ AGAIN"; }
+    if (e.type === "over") { state = "over"; audio.stop(); audio.menu(); sunFeels("laugh", 99); say(...SUBS.over, 4000); const b2 = $("#start"); $("#title").classList.remove("off"); $("#title h1 em").textContent = `${Math.round(game.score).toLocaleString()} 点 · ${game.delivered} deliveries`; b2.textContent = "もう一回！ AGAIN"; }
   }
 }
 const mini = $("#map").getContext("2d"), base = document.createElement("canvas"); base.width = 460; base.height = 360;
@@ -107,11 +108,11 @@ function hud() { const b = game.bus; $("#score b").textContent = Math.round(game
 function resize() { const w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio, 2); renderer.setPixelRatio(r); renderer.setSize(w, h, false); cam.aspect = overCam.aspect = w / h; cam.updateProjectionMatrix(); overCam.updateProjectionMatrix(); target?.dispose(); target = new THREE.WebGLRenderTarget(w * r, h * r, { samples: 4, type: THREE.HalfFloatType }); post.u.map.value = target.texture; post.u.uRes.value.set(w * r, h * r); shared.uPx.value = r; } addEventListener("resize", resize); resize();
 let prev = performance.now(), acc = 0;
 function frame(now) {
-  requestAnimationFrame(frame); if (state === "load") return; const t = now / 1000, dt = Math.min(0.05, (now - prev) / 1000); prev = now; shared.uTime.value = t;
-  if (state === "play") { acc += dt; const input = window.__input ?? readInput(); while (acc >= 1 / 60) { acc -= 1 / 60; step(game, input); } onEvents(); hud(); drawMap(); }
+  requestAnimationFrame(frame); if (state === "load") return; const t = now / 1000, dt = Math.min(0.05, (now - prev) / 1000); prev = now; if (window.__manual) return; shared.uTime.value = t;
+  if (state === "play") { acc += dt; const input = window.__input ?? readInput(); while (acc >= 1 / 60) { acc -= 1 / 60; step(game, input); } onEvents(); hud(); drawMap(); audio.engine(game.bus.speed, game.bus.drifting, game.bus.boosting); }
   draw(t, dt);
 }
-function draw(t, dt) {
+function draw(t, dt) { shared.uTime.value = t; if (window.__manual) { hud(); drawMap(); }
   const b = game.bus, [fx, fz] = forward(b.yaw), v = Math.hypot(b.vx, b.vz); if (state !== "play") b.boosting = false;
   bus.position.set(b.x, b.y, b.z); bus.rotation.y = b.yaw; const pump = 1 + Math.sin(t * (9 + v * 0.7)) * 0.012; body.rotation.z += (b.steer * Math.min(1, v / 20) * (b.drifting ? 0.13 : 0.07) - body.rotation.z) * Math.min(1, dt * 9); body.rotation.x += ((b.air ? Math.max(-0.35, Math.min(0.35, b.vy * 0.025)) : b.boosting ? 0.07 : 0) - body.rotation.x) * Math.min(1, dt * 7); body.scale.set(2 - pump, pump * (b.air ? 1.06 : 1), b.boosting ? 1.09 : 1); if (b.stun) body.rotation.z += Math.sin(t * 40) * 0.02;
   for (const w of wheels) { w.spin.rotation.x -= (b.speed * dt) / 0.56; if (w.front) w.w.rotation.y = b.steer * 0.5; }
@@ -127,7 +128,7 @@ function draw(t, dt) {
   const now = t, danger = game.blasts.some((s) => s.t > 0 && Math.hypot(s.x - b.x, s.z - b.z) < 13); const m = now < moodUntil ? moodNow : danger ? "scared" : b.boosting || b.drifting ? "angry" : "happy"; const sm = now < sunUntil ? sunMood : "idle"; drawEyes(eyes.x, 1024, 740, { mood: m, look: -b.steer, t, sign: game.phase === "deliver" ? game.target.he : "אגד" }); drawMouth(mouth.x, 768, 256, m, t); drawSunFace(sunFace.x, 512, sm, t); eyes.t.needsUpdate = mouth.t.needsUpdate = sunFace.t.needsUpdate = true;
   // camera: isometric by default, low hero shot on the title, chase on C
   shake = Math.max(0, shake - dt * 2.6); flash = Math.max(0, flash - dt * 7); const wantX = b.x + b.vx * 0.55, wantZ = b.z + b.vz * 0.55; focus.x += (wantX - focus.x) * Math.min(1, dt * 4.5); focus.z += (wantZ - focus.z) * Math.min(1, dt * 4.5); titleT = Math.max(0, titleT - dt * 0.9); let fov = 24;
-  if (state === "title") { const a = b.yaw + Math.sin(t * 0.4) * 0.45 - 0.35; camPos.set(b.x - Math.sin(a) * 16, 1.1, b.z - Math.cos(a) * 16); tmp.set(b.x - Math.cos(a) * -1.2, 1.9, b.z + Math.sin(a) * -1.2); fov = 40; }
+  if (state === "title") { const a = b.yaw + Math.sin(t * 0.4) * 0.45 - 0.35; camPos.set(b.x - Math.sin(a) * 16, 1.1, b.z - Math.cos(a) * 16); tmp.set(b.x - Math.cos(a) * -1.2, 3.1, b.z + Math.sin(a) * -1.2); fov = 40; }
   else if (chase) { camPos.set(b.x - fx * 21, b.y + 9, b.z - fz * 21); tmp.set(b.x + fx * 9, b.y + 2.5, b.z + fz * 9); fov = 52 + v * 0.35; }
   else { const d = 64 + v * 0.7, dip = b.boosting ? 0.8 : 0.98; camPos.set(focus.x + d * 0.62, d * dip, focus.z + d * 0.72); tmp.set(focus.x, b.y * 0.6, focus.z); }
   const ease = chase || state === "title" ? 1 - Math.exp(-dt * 7) : 1 - Math.exp(-dt * (titleT > 0 ? 4 : 14)); if (!cam.userData.ready) { cam.position.copy(camPos); cam.userData.look = tmp.clone(); cam.userData.ready = 1; } cam.position.lerp(camPos, ease); cam.userData.look.lerp(tmp, ease); cam.fov += (fov - cam.fov) * ease; cam.updateProjectionMatrix(); const save = cam.position.clone(); cam.position.x += Math.sin(t * 91) * shake * 1.1; cam.position.y += Math.sin(t * 77) * shake * 1.1; cam.lookAt(cam.userData.look); cam.updateMatrixWorld();

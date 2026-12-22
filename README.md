@@ -18,6 +18,8 @@ npm run build   # static site in dist/
 
 Stop inside the green ring to pick up passengers, then take them to their stop for points and extra time.
 
+Pass a car closely at over 60 km/h without touching it for a **ギリギリ!** near miss: 50 points (boosted by your combo) and a little turbo. Each car pays once per pass.
+
 ## Where things live
 
 | Path | What |

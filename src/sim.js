@@ -4,12 +4,13 @@ export const TUNE = {
   accel: 21, brake: 34, maxSpeed: 33, turboSpeed: 54, turboAccel: 60, reverse: 11, grip: 7.5, driftGrip: 1.5, steer: 1.55, driftSteer: 2.35,
   gravity: 24, boardRadius: 13, boardSpeed: 10, startTime: 100, knockPoints: 25, turboDrain: 0.42, crashSpeed: 9,
   blastEvery: 5.5, blastWarn: 1.5, blastRadius: 7.5, blastFrom: 22,
+  nearMissSpeed: 60 / 3.6, nearMissGap: 2, nearMissPoints: 50, nearMissTurbo: 0.05,
 };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export function createGame(seed = 7) {
   const rnd = mulberry(seed);
   const g = {
-    rnd, time: TUNE.startTime, clock: 0, score: 0, combo: 0, comboTime: 0, over: false, delivered: 0, jumps: 0, crashes: 0, knocked: 0, dodged: 0,
+    rnd, time: TUNE.startTime, clock: 0, score: 0, combo: 0, comboTime: 0, over: false, delivered: 0, jumps: 0, crashes: 0, knocked: 0, dodged: 0, nearMisses: 0,
     bus: { ...START, y: 0, vx: 0, vz: 0, vy: 0, speed: 0, slip: 0, steer: 0, air: 0, turbo: 0.6, boosting: false, drifting: false, stun: 0, sand: false },
     safe: [{ ...START }], passengers: 0, target: null, phase: "pickup", events: [], cars: [], blasts: [], nextBlast: TUNE.blastFrom,
     props: city.props.map(([type, x, z, r]) => ({ type, x, z, r, yaw: rnd() * 6.28, s: 0.85 + rnd() * 0.35, hit: 0 })),
@@ -33,7 +34,7 @@ export function groundHeight(x, z, y) {
 function moveCars(g, dt) {
   for (const c of g.cars) {
     const path = city.paths[c.path];
-    if (c.hit) { c.hit += dt; if (c.hit > 5) { c.hit = 0; c.s = c.dir > 0 ? 0 : path.l; } else continue; }
+    if (c.hit) { c.hit += dt; if (c.hit > 5) { c.hit = 0; c.missed = false; c.s = c.dir > 0 ? 0 : path.l; } else continue; }
     c.s += c.v * c.dir * dt; if (c.s > path.l) c.s = 0; if (c.s < 0) c.s = path.l;
     let left = c.s, i = 0, ax, az, dx, dz, l;
     for (; ; i++) { [ax, az] = path.p[i]; dx = path.p[i + 1][0] - ax; dz = path.p[i + 1][1] - az; l = Math.hypot(dx, dz) || 1; if (left <= l || i === path.p.length - 2) break; left -= l; }
@@ -84,6 +85,18 @@ function blasts(g, dt) {
   }
   g.blasts = g.blasts.filter((s) => s.t > -0.8);
 }
+/** ギリギリ: a fast pass just outside a car's hit box arms the car; it pays once when the car leaves the band unhit. */
+function nearMisses(g, fx, fz) {
+  const b = g.bus, fast = Math.hypot(b.vx, b.vz) > TUNE.nearMissSpeed;
+  for (const c of g.cars) {
+    if (c.hit) continue;
+    const dx = c.x - b.x, dz = c.z - b.z, t = dx * fx + dz * fz, w = Math.abs(dx * -fz + dz * fx);
+    if (c.missed && Math.hypot(dx, dz) > 30) c.missed = false;
+    const near = b.y < 2.5 && Math.abs(t) < 7.1 && w >= 2.3 && w < 2.3 + TUNE.nearMissGap;
+    if (near) { if (fast && !c.missed) c.close = true; }
+    else if (c.close) { c.close = false; c.missed = true; g.nearMisses++; g.events.push({ type: "nearmiss", points: award(g, TUNE.nearMissPoints, TUNE.nearMissTurbo) }); }
+  }
+}
 export function step(g, input, dt = 1 / 60) {
   if (g.over) return g;
   const b = g.bus; g.clock += dt; g.time -= dt;
@@ -122,7 +135,8 @@ export function step(g, input, dt = 1 / 60) {
   const hits = (o, r) => { const dx = o.x - b.x, dz = o.z - b.z, t = dx * fx + dz * fz, w = dx * -fz + dz * fx; return b.y < 2.5 && Math.abs(t) < 6.1 + r && Math.abs(w) < 1.3 + r; };
   const fast = Math.hypot(b.vx, b.vz) > 3;
   for (const p of g.props) if (!p.hit && fast && hits(p, p.r * 0.5)) { launch(g, p); g.knocked++; g.events.push({ type: "knock", what: p.type, points: award(g, TUNE.knockPoints, 0.03) }); }
-  for (const c of g.cars) if (!c.hit && hits(c, 1)) { launch(g, c); g.knocked++; b.vx *= 0.88; b.vz *= 0.88; g.events.push({ type: "knock", what: "car", points: award(g, 100, 0.08) }); }
+  for (const c of g.cars) if (!c.hit && hits(c, 1)) { launch(g, c); c.close = false; g.knocked++; b.vx *= 0.88; b.vz *= 0.88; g.events.push({ type: "knock", what: "car", points: award(g, 100, 0.08) }); }
+  nearMisses(g, fx, fz);
   const s = g.target;
   if (Math.hypot(s.x - b.x, s.z - b.z) < TUNE.boardRadius && Math.abs(vf) < TUNE.boardSpeed && b.air === 0) {
     if (g.phase === "pickup") { g.passengers = 3; g.phase = "deliver"; const far = STOPS.filter((o) => Math.hypot(o.x - s.x, o.z - s.z) > 260); g.target = far[(g.rnd() * far.length) | 0]; g.events.push({ type: "pickup", stop: s, target: g.target }); }

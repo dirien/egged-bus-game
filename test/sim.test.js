@@ -47,3 +47,26 @@ test("a standing bus gets hit by the sun, a jumping one does not", () => {
   const h = createGame(); h.bus.y = 4; h.bus.air = 1; h.bus.vy = 5; h.blasts = [{ x: h.bus.x, z: h.bus.z, t: 0.01 }]; step(h, {}); assert.equal(h.dodged, 1);
 });
 test("driving into the sea splashes and puts the bus back on land", () => { const g = createGame(); g.bus.x = BOUNDS.minX + 5; g.bus.z = -300; step(g, {}); assert.ok(g.events.some((e) => e.type === "splash")); assert.ok(onLand(g.bus.x, g.bus.z)); });
+// Near miss: one parked car on the longest straight (path 35), the bus driving past it at a fixed speed and side gap.
+const pass = (lateral, v, seconds = 2) => {
+  const g = createGame(), path = city.paths[35], car = { type: "car_red", path: 35, dir: 1, s: path.l / 2, v: 0, hit: 0, x: 0, z: 0, yaw: 0 };
+  Object.assign(g, { cars: [car], props: [], blasts: [], nextBlast: Infinity }); step(g, {});
+  const [fx, fz] = forward(car.yaw); place(g, car.x - fx * 15 + fz * lateral, car.z - fz * 15 - fx * lateral, car.yaw, v);
+  const drive = (s) => { for (let i = 0; i < s * 60; i++) { g.bus.vx = fx * v; g.bus.vz = fz * v; step(g, {}); } };
+  const score = g.score, turbo = g.bus.turbo; g.events = []; drive(seconds); assert.equal(g.crashes, 0);
+  return { g, score, turbo, drive, count: (type) => g.events.filter((e) => e.type === type).length };
+};
+test("a close fast pass scores a near miss once", () => {
+  const p = pass(3.3, 25); assert.equal(p.count("nearmiss"), 1); assert.equal(p.g.nearMisses, 1); assert.ok(p.g.score >= p.score + TUNE.nearMissPoints); assert.ok(p.g.bus.turbo >= p.turbo + TUNE.nearMissTurbo - 1e-9);
+  p.drive(1); assert.equal(p.count("nearmiss"), 1); assert.equal(p.g.nearMisses, 1);
+});
+test("hitting a car is not a near miss", () => { const p = pass(0, 25); assert.ok(p.count("knock") >= 1); assert.equal(p.count("nearmiss"), 0); assert.equal(p.g.nearMisses, 0); });
+test("slow driving does not score a near miss", () => { const p = pass(3.3, 12); assert.equal(p.count("nearmiss"), 0); });
+test("a car in the opposite lane is not a near miss", () => { const p = pass(6.2, 25); assert.equal(p.count("nearmiss"), 0); });
+test("riding alongside a car or weaving next to it pays only once", () => {
+  const p = pass(3.3, 25, 0.5), { g } = p, [fx, fz] = forward(g.bus.yaw), car = g.cars[0];
+  for (let i = 0; i < 240; i++) { // match the car's position along the road, swing in and out of the band
+    const side = 3.3 + (i % 40 < 20 ? 0 : 2.5); Object.assign(g.bus, { x: car.x + fz * side, z: car.z - fx * side, vx: fx * 25, vz: fz * 25 }); step(g, {});
+  }
+  assert.equal(g.nearMisses, 1); assert.equal(g.cars[0].hit, 0);
+});
